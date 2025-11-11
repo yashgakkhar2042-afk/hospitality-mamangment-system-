@@ -1,0 +1,118 @@
+// database/migrations/xxxx_create_room_types_table.php
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration {
+    public function up(): void {
+        Schema::create('room_types', function (Blueprint $table) {
+            $table->id();
+            $table->string('name')->unique(); // e.g., 'Standard', 'Deluxe', 'Suite'
+            $table->decimal('base_price', 8, 2); // Base price per night
+            $table->integer('capacity'); // Max number of guests
+            $table->text('description')->nullable();
+            $table->timestamps();
+        });
+    }
+};
+
+// database/migrations/xxxx_create_rooms_table.php
+return new class extends Migration {
+    public function up(): void {
+        Schema::create('rooms', function (Blueprint $table) {
+            $table->id();
+            $table->string('room_number')->unique();
+            $table->foreignId('room_type_id')->constrained()->onDelete('cascade');
+            $table->enum('status', ['available', 'occupied', 'maintenance'])->default('available');
+            $table->timestamps();
+        });
+    }
+};
+
+// database/migrations/xxxx_create_reservations_table.php
+return new class extends Migration {
+    public function up(): void {
+        Schema::create('reservations', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('room_id')->constrained()->onDelete('cascade');
+            $table->string('guest_name');
+            $table->string('guest_email');
+            $table->date('check_in_date');
+            $table->date('check_out_date');
+            $table->integer('total_guests');
+            $table->decimal('total_price', 10, 2);
+            $table->enum('status', ['pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled'])->default('pending');
+            $table->timestamps();
+        });
+    }// app/Models/RoomType.php
+namespace App\Models;
+use Illuminate\Database\Eloquent\Model;
+
+class RoomType extends Model {
+    protected $fillable = ['name', 'base_price', 'capacity', 'description'];
+
+    public function rooms() {
+        return $this->hasMany(Room::class);
+    }
+}
+
+// app/Models/Room.php
+namespace App\Models;
+use Illuminate\Database\Eloquent\Model;
+
+class Room extends Model {
+    protected $fillable = ['room_number', 'room_type_id', 'status'];
+
+    public function roomType() {
+        return $this->belongsTo(RoomType::class);
+    }
+
+    public function reservations() {
+        return $this->hasMany(Reservation::class);
+    }
+}
+
+// app/Models/Reservation.php
+namespace App\Models;
+use Illuminate\Database\Eloquent\Model;
+
+class Reservation extends Model {
+    protected $fillable = [
+        'room_id', 'guest_name', 'guest_email', 'check_in_date',
+        'check_out_date', 'total_guests', 'total_price', 'status'
+    ];
+
+    public function room() {
+        return $this->belongsTo(Room::class);
+    }
+}// app/Http/Controllers/RoomController.php
+use App\Models\Room;
+use Illuminate\Http\Request;
+
+class RoomController extends Controller {
+    public function checkAvailability(Request $request) {
+        $checkIn = $request->input('check_in_date');
+        $checkOut = $request->input('check_out_date');
+        $capacity = $request->input('capacity');
+
+        // Find rooms that are NOT involved in a confirmed or checked-in reservation
+        // within the requested date range.
+        $bookedRoomIds = Reservation::where('status', '!=', 'cancelled')
+            ->where(function ($query) use ($checkIn, $checkOut) {
+                $query->where('check_in_date', '<', $checkOut)
+                      ->where('check_out_date', '>', $checkIn);
+            })
+            ->pluck('room_id');
+
+        $availableRooms = Room::whereNotIn('id', $bookedRoomIds)
+            ->where('status', 'available')
+            ->whereHas('roomType', function ($query) use ($capacity) {
+                $query->where('capacity', '>=', $capacity);
+            })
+            ->with('roomType')
+            ->get();
+
+        return view('rooms.available', compact('availableRooms', 'checkIn', 'checkOut'));
+    }
+}
+};
